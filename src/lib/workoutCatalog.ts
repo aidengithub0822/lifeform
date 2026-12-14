@@ -17,6 +17,7 @@ export const MUSCLE_TO_CATEGORIES: Record<MuscleGroup, MuscleCategory[]> = {
   shoulders: ["shoulders"],
   biceps: ["arms"],
   triceps: ["arms"],
+  forearms: ["arms"],
   abs: ["abs"],
   glutes: ["legs"],
   quads: ["legs"],

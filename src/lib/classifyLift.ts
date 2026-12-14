@@ -2,12 +2,11 @@
 // ALL_EXERCISES catalog (the "type your lift" flow on /fitness — see
 // src/app/api/lifts/custom/route.ts). One quick Groq text call decides:
 //
-//   - which of the 11 tracked muscle groups it actually trains
-//   - its ExerciseKind, which is what the muscle-rank engine uses to decide
-//     what counts as a strong weight for THIS lift (see KIND_BASELINE in
-//     muscleRank.ts) — this is the part that makes "10-15lb on a hard
-//     isolation move" score fairly instead of looking weak next to a
-//     compound lift
+//   - which of the tracked muscle groups it actually trains
+//   - its ExerciseKind, which the rank engine uses to judge what a strong
+//     starting weight is for THIS lift (see strengthStandard in
+//     growthRank.ts), so "10-15lb on a hard isolation move" isn't judged
+//     against compound-lift numbers
 //   - a one-line, human-readable note on why, shown back to the person who
 //     typed it
 //

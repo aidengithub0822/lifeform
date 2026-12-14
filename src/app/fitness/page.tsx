@@ -7,6 +7,7 @@ import { CATEGORIES, type MuscleCategory } from "@/lib/workoutCatalog";
 import { LIFT_SUBSECTIONS, resolveSubsection, customLiftSubsectionKey } from "@/lib/liftBrowser";
 import {
   SPLITS,
+  ALL_EXERCISES,
   currentDay,
   MUSCLE_LABELS,
   type SplitExercise,
@@ -16,11 +17,12 @@ import {
 import { explainPrescription, type MuscleWeeklyVolume } from "@/lib/hypertrophyEngine";
 import type { TrainingPlan, Lift, CustomLift } from "@/lib/types";
 import XpSparkToast from "@/components/XpSparkToast";
-import MuscleMapOverlay from "@/components/MuscleMapOverlay";
+import MuscleMapOverlay, { muscleMapColor } from "@/components/MuscleMapOverlay";
 import RankCalculator from "@/components/RankCalculator";
 import ExerciseStatsPanel from "@/components/ExerciseStatsPanel";
 import LiftHistoryPanel from "@/components/LiftHistoryPanel";
 import { rankMeta, RANK_TIERS, type RankTier } from "@/lib/rank";
+import { buildTodaysWorkout, lastLoggedByExercise, type LastLogged } from "@/lib/todaysWorkout";
 
 type Sex = "male" | "female";
 
@@ -29,26 +31,55 @@ interface RankSummary {
   label: string;
   color: string | null;
   badge: string;
-  xp: number;
-  level: number;
+  startTier: RankTier;
+  startTierLabel: string;
+  points: number;
+  trainingDays: number;
+  averageGrowthPct: number;
+  topGrowth: {
+    name: string;
+    growthPct: number;
+    baseline: { weight_lb: number; reps: number };
+    best: { weight_lb: number; reps: number };
+  } | null;
   progress: number;
   nextTier: RankTier | null;
   nextTierLabel: string | null;
-  limitingFactor: "time" | "xp" | "strength" | null;
+  limitingFactor: "growth" | "days" | null;
+  daysToNext: number | null;
 }
 
 interface MuscleRankApiResult {
   muscle: MuscleGroup;
   tier: RankTier;
-  score: number;
+  startTier: RankTier;
+  points: number;
+  averageGrowth: number;
   bestLift: { name: string; weight_lb: number; reps: number } | null;
+  topGrowth: {
+    name: string;
+    growth: number;
+    baseline: { weight_lb: number; reps: number };
+    best: { weight_lb: number; reps: number };
+  } | null;
   totalSetsLogged: number;
-  qualifyingDays: number;
+  trainingDays: number;
   progress: number;
   nextTier: RankTier | null;
-  limitingFactor: "score" | "days" | null;
-  daysNeededForNextTier: number | null;
-  scoreNeededForNextTier: number | null;
+  limitingFactor: "growth" | "days" | null;
+  pointsToNext: number | null;
+  daysToNext: number | null;
+}
+
+function formatShortDate(day: string | null): string {
+  if (!day) return "last";
+  const d = new Date(`${day}T12:00:00`);
+  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+function localToday(): string {
+  // en-CA formats as YYYY-MM-DD, the same shape as logged_at.
+  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
 // Inline set-logging form shown under a tapped exercise row. Kept as its own
@@ -58,15 +89,20 @@ function LogSetForm({
   exercise,
   onLogged,
   custom,
+  last,
 }: {
   exercise: SplitExercise;
   onLogged: (lift: Lift) => void;
   /** True when `exercise` is a synthesized stand-in for a custom (user-typed) lift — posts to /api/lifts/custom instead of /api/lifts. */
   custom?: boolean;
+  /** The user's most recent working entry for this exercise, used to prefill the form. */
+  last?: LastLogged | null;
 }) {
-  const [weight, setWeight] = useState("");
-  const [reps, setReps] = useState("");
-  const [sets, setSets] = useState(String(exercise.sets));
+  // Start from what you did last time on THIS exercise, so logging the same
+  // weight again is one tap and beating it is a small edit.
+  const [weight, setWeight] = useState(last ? String(last.weight_lb) : "");
+  const [reps, setReps] = useState(last ? String(last.reps) : "");
+  const [sets, setSets] = useState(String(last?.sets ?? exercise.sets));
   const [rir, setRir] = useState("");
   const [isWarmup, setIsWarmup] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -138,7 +174,7 @@ function LogSetForm({
             inputMode="decimal"
             value={weight}
             onChange={(e) => setWeight(e.target.value)}
-            placeholder="135"
+            placeholder="lb"
             className="mt-1 w-full rounded-lg border border-[#27272a] bg-[#111113] px-2.5 py-2 text-sm outline-none focus:border-emerald-500"
           />
         </div>
@@ -175,6 +211,11 @@ function LogSetForm({
           />
         </div>
       </div>
+      {last && (
+        <p className="mt-2 text-[11px] text-[#71717a]">
+          Last time: {last.weight_lb} lb × {last.reps}, {last.sets} {last.sets === 1 ? "set" : "sets"}. One more rep or a little more weight counts as growth.
+        </p>
+      )}
       <label className="mt-2.5 flex items-center gap-2 text-xs text-[#a1a1aa]">
         <input type="checkbox" checked={isWarmup} onChange={(e) => setIsWarmup(e.target.checked)} className="h-3.5 w-3.5 accent-emerald-500" />
         This was a warm-up set (won&apos;t count toward weekly volume or your muscle rank)
@@ -394,6 +435,9 @@ export default function FitnessPage() {
   // Fetched once on mount; a freshly-logged new one is appended locally so
   // it shows up immediately without a round trip.
   const [customLifts, setCustomLifts] = useState<CustomLift[]>([]);
+  // Full lift history (newest first) — feeds "last time" prefills and the
+  // history-based Today's workout.
+  const [liftHistory, setLiftHistory] = useState<Lift[]>([]);
   const [showCustomForm, setShowCustomForm] = useState(false);
 
   useEffect(() => {
@@ -439,6 +483,7 @@ export default function FitnessPage() {
       for (const l of (body.lifts ?? []) as Lift[]) {
         if (!map.has(l.lift_name)) map.set(l.lift_name, map.size);
       }
+      setLiftHistory((body.lifts ?? []) as Lift[]);
       setHistory(map);
       setOrderHistory(map);
     } catch {
@@ -499,12 +544,18 @@ export default function FitnessPage() {
   const split = plan ? SPLITS[plan.split_type] : null;
   const day = plan ? currentDay(plan.split_type, plan.day_index) : null;
 
+  const lastByExercise = lastLoggedByExercise(liftHistory);
+  const exerciseByName = new Map<string, SplitExercise>(ALL_EXERCISES.map((e) => [e.name, e]));
+  for (const c of customLifts) if (!exerciseByName.has(c.name)) exerciseByName.set(c.name, customLiftAsExercise(c));
+  const todaysWorkout = buildTodaysWorkout({ plannedDay: day, lifts: liftHistory, exerciseByName, today: localToday() });
+
   const ranksByMuscle: Partial<Record<MuscleGroup, RankTier>> = {};
   for (const r of muscleRanks ?? []) ranksByMuscle[r.muscle] = r.tier;
   const selectedRank = muscleRanks?.find((r) => r.muscle === selectedMuscle) ?? null;
 
-  function markLogged(exerciseName: string) {
+  function markLogged(exerciseName: string, lift?: Lift) {
     setLoggedNames((prev) => new Set(prev).add(exerciseName));
+    if (lift) setLiftHistory((prev) => [lift, ...prev]);
     setHistory((prev) => {
       const next = new Map(prev);
       let min = 0;
@@ -513,9 +564,12 @@ export default function FitnessPage() {
       return next;
     });
     // The set that was just logged may have moved this muscle's rank —
-    // refresh so the map reflects it without a full page reload.
+    // refresh so the map reflects it without a full page reload, and save
+    // the overall rank so the name tag elsewhere in the app keeps up.
     refreshMuscleRanks();
-    refreshRankSummary();
+    fetch("/api/rank", { method: "POST" })
+      .catch(() => {})
+      .finally(() => refreshRankSummary());
   }
 
   async function logWorkout() {
@@ -561,9 +615,13 @@ export default function FitnessPage() {
               <p className="truncate text-xl font-extrabold uppercase tracking-tight" style={{ color: rankSummary.color ?? "#f4f4f5" }}>
                 {rankSummary.label}
               </p>
-              <div className="mt-1 flex items-center gap-3 text-[11px] text-[#a1a1aa]">
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#a1a1aa]">
                 <span>
-                  <span className="font-semibold text-[#e4e4e7]">Level</span> {rankSummary.level}
+                  <span className="font-semibold text-[#e4e4e7]">Growth</span>{" "}
+                  {rankSummary.averageGrowthPct > 0 ? `+${rankSummary.averageGrowthPct}%` : "0%"}
+                </span>
+                <span>
+                  <span className="font-semibold text-[#e4e4e7]">Training days</span> {rankSummary.trainingDays}
                 </span>
                 {rankSummary.nextTier && (
                   <span>
@@ -574,12 +632,22 @@ export default function FitnessPage() {
             </div>
           </div>
           {rankSummary.nextTier ? (
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#1f1f23]">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{ width: `${Math.max(4, rankSummary.progress * 100)}%`, backgroundColor: rankSummary.color ?? "#71717a" }}
-              />
-            </div>
+            <>
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#1f1f23]">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{ width: `${Math.max(4, rankSummary.progress * 100)}%`, backgroundColor: rankSummary.color ?? "#71717a" }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-[#a1a1aa]">
+                {rankSummary.limitingFactor === "days" && rankSummary.daysToNext
+                  ? `${rankSummary.daysToNext} more training day${rankSummary.daysToNext === 1 ? "" : "s"} to reach ${rankSummary.nextTierLabel}.`
+                  : `Beat any of your past numbers by a rep or a few pounds to move toward ${rankSummary.nextTierLabel}.`}
+                {rankSummary.topGrowth
+                  ? ` Best progress: ${rankSummary.topGrowth.name}, ${rankSummary.topGrowth.baseline.weight_lb}×${rankSummary.topGrowth.baseline.reps} → ${rankSummary.topGrowth.best.weight_lb}×${rankSummary.topGrowth.best.reps} (+${rankSummary.topGrowth.growthPct}%).`
+                  : ""}
+              </p>
+            </>
           ) : (
             <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-[#71717a]">Top tier reached</p>
           )}
@@ -608,14 +676,14 @@ export default function FitnessPage() {
       </button>
 
       <p className="mt-6 text-xs text-[#71717a]">
-        Each muscle is colored by its own rank, from your logged lifts relative to your bodyweight. Tap a muscle for details.
+        Each muscle is colored by its own rank, from how much stronger you&apos;ve gotten on the lifts that train it since you started. Tap a muscle for details.
       </p>
       <MuscleMapOverlay sex={sex} ranks={ranksByMuscle} onSelect={(m) => setSelectedMuscle(m === selectedMuscle ? null : m)} />
 
       <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5">
         {RANK_TIERS.filter((t) => t.tier !== "newbie").map((t) => (
           <div key={t.tier} className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color ?? "#3f3f46" }} />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: muscleMapColor(t.tier) }} />
             <span className="text-[10px] font-medium text-[#71717a]">{t.label}</span>
           </div>
         ))}
@@ -633,9 +701,15 @@ export default function FitnessPage() {
               </span>
             </div>
           </div>
-          {selectedRank.bestLift ? (
+          {selectedRank.topGrowth ? (
             <p className="mt-1.5 text-xs text-[#a1a1aa]">
-              Best logged: {selectedRank.bestLift.name} — {selectedRank.bestLift.weight_lb}lb × {selectedRank.bestLift.reps}
+              Best progress: {selectedRank.topGrowth.name}, {selectedRank.topGrowth.baseline.weight_lb}lb × {selectedRank.topGrowth.baseline.reps} →{" "}
+              {selectedRank.topGrowth.best.weight_lb}lb × {selectedRank.topGrowth.best.reps} (+{Math.round(selectedRank.topGrowth.growth * 1000) / 10}%)
+            </p>
+          ) : selectedRank.bestLift ? (
+            <p className="mt-1.5 text-xs text-[#a1a1aa]">
+              Starting point: {selectedRank.bestLift.name} — {selectedRank.bestLift.weight_lb}lb × {selectedRank.bestLift.reps}. Log it again on
+              another day to start tracking growth.
             </p>
           ) : selectedRank.totalSetsLogged > 0 ? (
             <p className="mt-1.5 text-xs text-[#a1a1aa]">{selectedRank.totalSetsLogged} sets logged so far — keep going to rank up.</p>
@@ -667,10 +741,10 @@ export default function FitnessPage() {
                 />
               </div>
               <p className="mt-1.5 text-[11px] text-[#71717a]">
-                {selectedRank.limitingFactor === "days" && selectedRank.daysNeededForNextTier
-                  ? `${selectedRank.daysNeededForNextTier} more qualifying training day${selectedRank.daysNeededForNextTier === 1 ? "" : "s"} at this strength level to rank up.`
-                  : selectedRank.limitingFactor === "score" && selectedRank.scoreNeededForNextTier
-                    ? "Lift heavier relative to your bodyweight to open up qualifying days for this tier."
+                {selectedRank.limitingFactor === "days" && selectedRank.daysToNext
+                  ? `${selectedRank.daysToNext} more day${selectedRank.daysToNext === 1 ? "" : "s"} training this muscle to rank up.`
+                  : selectedRank.limitingFactor === "growth"
+                    ? "Add a rep or a little weight on any lift for this muscle to rank up."
                     : "Keep training consistently to rank up."}
               </p>
             </div>
@@ -840,7 +914,12 @@ export default function FitnessPage() {
                               <span className="shrink-0 text-[#3f3f46]">{isOpen ? "︿" : "﹀"}</span>
                             </button>
                             {isOpen && (
-                              <LogSetForm exercise={exercise} custom={isCustom} onLogged={() => markLogged(exercise.name)} />
+                              <LogSetForm
+                                  exercise={exercise}
+                                  custom={isCustom}
+                                  last={lastByExercise.get(exercise.name) ?? null}
+                                  onLogged={(lift) => markLogged(exercise.name, lift)}
+                                />
                             )}
                           </div>
                         );
@@ -862,7 +941,7 @@ export default function FitnessPage() {
         )}
       </section>
 
-      {!planLoading && plan && split && day && (
+      {!planLoading && todaysWorkout.items.length > 0 && (plan || todaysWorkout.source === "history") && (
         <div className="mt-6">
           <button
             onClick={() => setShowToday((v) => !v)}
@@ -871,7 +950,9 @@ export default function FitnessPage() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#e4e4e7]">Today&apos;s workout</p>
               <p className="mt-0.5 text-xs text-[#71717a]">
-                {split.label} · {day.label} · {day.exercises.length} exercises
+                {todaysWorkout.source === "history"
+                  ? `${todaysWorkout.label} · like your ${formatShortDate(todaysWorkout.basedOn)} session · ${todaysWorkout.items.length} exercises`
+                  : `${split?.label ?? "Your split"} · ${todaysWorkout.label} · ${todaysWorkout.items.length} exercises`}
               </p>
             </div>
             <span className="shrink-0 text-[#52525b]">{showToday ? "︿" : "﹀"}</span>
@@ -879,12 +960,13 @@ export default function FitnessPage() {
 
           {showToday && (
             <div className="mt-2 rounded-2xl border border-[#1f1f23] bg-[#0d0d0f] px-4 pb-4">
-              {day.exercises.map((exercise) => {
+              {todaysWorkout.items.map(({ exercise, last, recommended }) => {
                 const key = `today:${exercise.name}`;
                 const isOpen = openExercise === key;
                 const isLogged = loggedNames.has(exercise.name);
-                const copy = explainPrescription(exercise, plan.split_type, exercise.muscles[0]);
+                const copy = plan ? explainPrescription(exercise, plan.split_type, exercise.muscles[0]) : null;
                 const infoOpen = infoExercise === exercise.name;
+                const isCustom = !ALL_EXERCISES.some((e) => e.name === exercise.name);
                 return (
                   <div key={exercise.name} className="border-b border-[#1a1a1d] py-3 last:border-0">
                     <button
@@ -892,29 +974,51 @@ export default function FitnessPage() {
                       className="flex w-full items-center gap-3 text-left"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-[#f4f4f5]">{exercise.name}</p>
+                        <p className="text-sm font-medium text-[#f4f4f5]">
+                          {exercise.name}
+                          {recommended && (
+                            <span className="ml-1.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                              Try this
+                            </span>
+                          )}
+                        </p>
                         <p className="mt-0.5 text-xs text-[#71717a]">
-                          {copy.setsLabel} · {copy.repsLabel} · {copy.rirLabel}
+                          {last
+                            ? `Last time ${last.weight_lb} lb × ${last.reps}, ${last.sets} ${last.sets === 1 ? "set" : "sets"}`
+                            : recommended
+                              ? "New for you: pick a light weight and find your starting point"
+                              : copy
+                                ? `${copy.setsLabel} · ${copy.repsLabel} · ${copy.rirLabel}`
+                                : exercise.repRange}
                         </p>
                       </div>
                       {isLogged && <span className="shrink-0 text-xs font-medium text-emerald-400">Logged ✓</span>}
                       <span className="shrink-0 text-[11px] capitalize text-[#52525b]">{exercise.muscles[0]}</span>
                       <span className="shrink-0 text-[#3f3f46]">{isOpen ? "︿" : "﹀"}</span>
                     </button>
-                    <button
-                      onClick={() => setInfoExercise(infoOpen ? null : exercise.name)}
-                      className="mt-1.5 text-[11px] font-medium text-emerald-400/80"
-                    >
-                      {infoOpen ? "Hide" : "Why only this much?"} ⓘ
-                    </button>
-                    {infoOpen && (
+                    {copy && (
+                      <button
+                        onClick={() => setInfoExercise(infoOpen ? null : exercise.name)}
+                        className="mt-1.5 text-[11px] font-medium text-emerald-400/80"
+                      >
+                        {infoOpen ? "Hide" : "Why only this much?"} ⓘ
+                      </button>
+                    )}
+                    {copy && infoOpen && (
                       <div className="mt-1.5 rounded-lg border border-[#1f1f23] bg-[#111113] p-2.5 text-[11px] leading-relaxed text-[#a1a1aa]">
                         <p>{copy.volumeExplanation}</p>
                         <p className="mt-1.5">{copy.effortCue}</p>
                         {exercise.lengthenedLoading && exercise.lengthenedNote && <p className="mt-1.5">{exercise.lengthenedNote}</p>}
                       </div>
                     )}
-                    {isOpen && <LogSetForm exercise={exercise} onLogged={() => markLogged(exercise.name)} />}
+                    {isOpen && (
+                      <LogSetForm
+                        exercise={exercise}
+                        custom={isCustom}
+                        last={last}
+                        onLogged={(lift) => markLogged(exercise.name, lift)}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -943,6 +1047,11 @@ export default function FitnessPage() {
       {showStats && muscleRanks && (
         <ExerciseStatsPanel
           rows={muscleRanks.map((r) => ({ muscle: r.muscle, tier: r.tier, bestLift: r.bestLift, totalSetsLogged: r.totalSetsLogged }))}
+          totalSetsLogged={
+            liftHistory.length > 0
+              ? liftHistory.filter((l) => !l.is_warmup).reduce((sum, l) => sum + (l.sets > 0 ? l.sets : 1), 0)
+              : undefined
+          }
           onClose={() => setShowStats(false)}
         />
       )}
@@ -956,7 +1065,9 @@ export default function FitnessPage() {
           }}
         />
       )}
-      {showCalculator && <RankCalculator defaultBodyweightLb={bodyweightLb} onClose={() => setShowCalculator(false)} />}
+      {showCalculator && (
+        <RankCalculator defaultBodyweightLb={bodyweightLb} history={liftHistory} onClose={() => setShowCalculator(false)} />
+      )}
     </div>
   );
 }

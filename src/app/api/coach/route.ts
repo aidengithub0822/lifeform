@@ -3,18 +3,10 @@ import type Groq from "groq-sdk";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { SPLITS, currentDay, MUSCLE_GROUPS, MUSCLE_LABELS } from "@/lib/trainingSplits";
-import { computeAllMuscleRanks, type LiftForRank } from "@/lib/muscleRank";
-import {
-  rankMeta,
-  validatedPhotoLeanGainPct,
-  validatedWeightLossPct,
-  bestValidatedMax,
-  isBenchName,
-  isSquatName,
-  computeRank,
-  RANK_TIERS,
-  type RankTier,
-} from "@/lib/rank";
+import { computeAllMuscleRanks } from "@/lib/muscleRank";
+import { rankMeta, validatedPhotoLeanGainPct, RANK_TIERS, type RankTier } from "@/lib/rank";
+import { computeGrowthRank, type GrowthRankResult } from "@/lib/growthRank";
+import { loadGrowthRankData, type GrowthRankData } from "@/lib/rankData";
 import { analyzeProgressPhoto } from "@/lib/progressPhotoAnalysis";
 import { todayLocal } from "@/lib/timezone";
 import { resolveUserTimezone } from "@/lib/requestTimezone";
@@ -124,36 +116,58 @@ function progressPhotosSummary(
   const cutNote =
     goal?.phase === "cut"
       ? gainPct > 0
-        ? ` Their AI-validated leanness gain from photos is currently ${gainPct.toFixed(1)}% — this (or their scale weight loss %, whichever is higher) is what's actually driving their rank-up progress on a cutting goal, since visible leanness from photos is a more honest signal than the scale alone.`
-        : " They're on a cutting goal but don't yet have enough consistently-spaced analyzed photos to validate a leanness trend for ranking purposes — encourage regular same-angle photos."
+        ? ` Their AI-validated leanness gain from photos is currently ${gainPct.toFixed(1)}%, a good read on how their cut is going (it does not affect rank, which comes only from strength growth).`
+        : " They're on a cutting goal but don't yet have enough consistently-spaced analyzed photos to show a leanness trend; regular same-angle photos would help."
       : "";
   return `Progress photo AI analysis (from the Progress tab, one leanness/definition score 0-100 per photo, scored by AI vision and comparable across their own photos of the same angle over time — not a body-fat-percentage estimate): ${lines.join("; ")}.${cutNote} Feel free to reference this directly when they ask how their physique/cut is progressing, not just the scale. If they think a specific photo's score looks wrong, use reanalyze_photo with its [photo id ...].`;
 }
 
-function muscleRankSummary(allLifts: LiftForRank[], bodyweightLb: number | null): string {
-  const ranks = computeAllMuscleRanks(MUSCLE_GROUPS, allLifts, bodyweightLb);
-  const trained = ranks.filter((r) => r.tier !== "newbie" || r.totalSetsLogged > 0);
+function pct(n: number): string {
+  return `${Math.round(n * 1000) / 10}%`;
+}
+
+function muscleRankSummary(data: GrowthRankData): string {
+  const ranks = computeAllMuscleRanks(MUSCLE_GROUPS, data.lifts, data.fallbackBodyweightLb, data.extraCatalog, data.bodyweights);
+  const trained = ranks.filter((r) => r.totalSetsLogged > 0);
   if (trained.length === 0) {
     return "They haven't logged enough sets yet for the per-muscle rank map on the Fitness tab to show anything beyond Newbie.";
   }
-  const lines = ranks
+  const lines = trained
     .map((r) => {
       const progressNote = r.nextTier
         ? ` — ${Math.round(r.progress * 100)}% of the way to ${rankMeta(r.nextTier).label}${
-            r.limitingFactor === "days" && r.daysNeededForNextTier
-              ? ` (needs ${r.daysNeededForNextTier} more qualifying training day${r.daysNeededForNextTier === 1 ? "" : "s"})`
-              : r.limitingFactor === "score" && r.scoreNeededForNextTier
-                ? " (needs a heavier top set)"
+            r.limitingFactor === "days" && r.daysToNext
+              ? ` (needs ${r.daysToNext} more training day${r.daysToNext === 1 ? "" : "s"} for this muscle)`
+              : r.limitingFactor === "growth"
+                ? " (needs a bit more growth: one more rep or a little more weight on its lifts)"
                 : ""
           }`
         : " (top tier)";
-      return `${MUSCLE_LABELS[r.muscle]}: ${rankMeta(r.tier).label}${r.bestLift ? ` (best ${r.bestLift.name} ${r.bestLift.weight_lb}lb x ${r.bestLift.reps})` : ""}${progressNote}`;
+      const growth = r.topGrowth
+        ? `, best progress ${r.topGrowth.name} ${r.topGrowth.baseline.weight_lb}lb x ${r.topGrowth.baseline.reps} -> ${r.topGrowth.best.weight_lb}lb x ${r.topGrowth.best.reps} (+${pct(r.topGrowth.growth)})`
+        : "";
+      return `${MUSCLE_LABELS[r.muscle]}: ${rankMeta(r.tier).label}${growth}${progressNote}`;
     })
     .join(", ");
-  const sorted = [...ranks].sort((a, b) => a.score - b.score);
+  const sorted = [...trained].sort((a, b) => a.points - b.points);
   const weakest = sorted.slice(0, 2).map((r) => MUSCLE_LABELS[r.muscle]);
   const strongest = sorted.slice(-2).reverse().map((r) => MUSCLE_LABELS[r.muscle]);
-  return `Per-muscle rank map (from the Fitness tab): each muscle's tier is gated on BOTH a bodyweight-relative strength score AND a number of distinct "qualifying days" that hit that score, so a rank reflects sustained real training, not one lucky lift — higher tiers require many more qualifying days, by design (Platinum to Titan takes roughly a year of consistent training). Same tier ladder and colors as the account rank, now including Titan above Grand Champion. Current standing: ${lines}. Their currently weakest-ranked muscles are ${weakest.join(" and ")}; strongest are ${strongest.join(" and ")}. When they ask what to work on, what's lagging, or how close they are to ranking up, use this real data instead of guessing — and feel free to recommend specific exercises from their exercise catalog that target a weak muscle.`;
+  return `Per-muscle rank map (from the Fitness tab): each muscle ranks up from the user's OWN growth on the lifts that train it, compared with the first time they logged each lift (more reps at the same weight, or more weight), plus a number of training days for that muscle. There are no fixed weight targets. Current standing: ${lines}. Muscles growing least so far: ${weakest.join(" and ")}; growing most: ${strongest.join(" and ")}. When they ask what to work on or how close they are to ranking up, use this real data, and recommend specific exercises from their catalog for a lagging muscle.`;
+}
+
+function overallRankSummary(r: GrowthRankResult): string {
+  const top = r.exercises.filter((e) => e.sessions >= 2 && e.growth > 0).slice(0, 3);
+  const topText = top.length
+    ? ` Biggest improvements: ${top.map((e) => `${e.name} ${e.baseline.weight_lb}lb x ${e.baseline.reps} -> ${e.best.weight_lb}lb x ${e.best.reps} (+${pct(e.growth)})`).join("; ")}.`
+    : " No lift has been logged on two separate days yet, so there's no growth to measure.";
+  const next = r.nextTier
+    ? ` Next tier: ${rankMeta(r.nextTier).label}, ${Math.round(r.progress * 100)}% of the way; ${
+        r.limitingFactor === "days"
+          ? `held back by training days (${r.daysToNext} more needed).`
+          : "held back by growth: beating any of their previous bests by a rep or a little weight moves it."
+      }`
+    : " They're at the top tier.";
+  return `How rank works in this app: rank comes ONLY from personal strength growth. Each lift's first logged session is its baseline; every later session's best set (weight and reps, as an estimated max) is compared with it, and growth counts either in absolute strength or strength per pound of body weight, whichever is better, so losing body weight on a cut never costs rank, and rank never drops from one bad day. Their first logs place a starting tier (up to Platinum) relative to body weight, so already-strong users start higher and heavier users need more strength for the same start; above that they climb by small personal improvements, in smaller steps the higher they started. Each tier also needs a number of distinct training days. Food logging, XP, streaks, account age, scale weight loss and progress photos do NOT affect rank. Their data: started at ${rankMeta(r.startTier).label}, ${r.trainingDays} training days, average growth ${pct(r.averageGrowth)} across lifts done more than once.${topText}${next}`;
 }
 
 function systemPrompt(
@@ -161,12 +175,12 @@ function systemPrompt(
   measurements: MeasurementRow[],
   plan: TrainingPlan | null,
   lifts: Pick<Lift, "logged_at" | "lift_name" | "weight_lb" | "reps" | "sets">[],
-  allLifts: Pick<Lift, "logged_at" | "lift_name" | "weight_lb" | "reps" | "sets">[],
   photos: Pick<ProgressPhoto, "id" | "taken_at" | "angle" | "ai_leanness_score" | "ai_summary">[],
   foodLogs: FoodLogRow[],
   streak: StreakRow | null,
   storedRankTier: RankTier,
-  computedRankTier: RankTier,
+  computedRank: GrowthRankResult,
+  rankData: GrowthRankData,
   todayStr: string
 ): string {
   const goalLine = goal
@@ -187,8 +201,10 @@ ${foodLogsSummary(foodLogs)}
 
 ${streakSummary(streak)}
 
-Their displayed overall rank tier is "${rankMeta(storedRankTier).label}". Separately, what their real logged data (account age, XP, validated lift maxes, validated weight loss, validated photo-leanness gain) actually earns them, computed fresh right now the same way /api/rank does, is "${rankMeta(computedRankTier).label}"${
-    storedRankTier !== computedRankTier
+${overallRankSummary(computedRank)}
+
+Their displayed overall rank tier is "${rankMeta(storedRankTier).label}". What their real logged lifts actually earn them, computed fresh right now the same way /api/rank does, is "${rankMeta(computedRank.tier).label}"${
+    storedRankTier !== computedRank.tier
       ? ` — these currently DIFFER, which is either a stale rank that just hasn't recomputed yet (normal, harmless) or a sign a previous set_rank correction is now out of date; mention it only if it's relevant to what they're asking.`
       : "."
   }
@@ -197,7 +213,7 @@ ${trainingSummary(plan)}
 
 ${liftsSummary(lifts)}
 
-${muscleRankSummary(allLifts, plan?.ideal_weight_lb ?? measurements.filter((m) => m.weight_lb != null).slice(-1)[0]?.weight_lb ?? null)}
+${muscleRankSummary(rankData)}
 
 ${progressPhotosSummary(photos, goal)}
 
@@ -211,7 +227,7 @@ When the user describes a concrete problem with their own data — a wrong date,
 
 **One wrong entry gets fixed or deleted directly — never shifted.** When the user is pointing at ONE specific entry (a specific weight log, a specific food log, "that Friday one" once you've found it), use update_measurement/update_food_log to set its date/value to what it should actually be, or delete_measurement/delete_food_log to remove it — set the correct value directly using ${todayStr} as your anchor for what "today" and "yesterday" actually mean. Do NOT reach for shift_dates in that situation, and do not just move the date back by a guessed amount and hope — that can just as easily create a second wrong date as fix the first one, and it's not what the user asked for. shift_dates exists ONLY for a genuinely systemic pattern the user describes across MANY entries at once ("every single thing I've logged this week is one day ahead") — if you're not confident that's actually what's happening, ask before bulk-shifting anything, since it's much harder to undo cleanly than a single-row fix.
 
-**You have your own judgment here, and you use it — you are not a rubber stamp.** These tools exist to CORRECT genuine problems (a bug, a data-entry mistake, something the app got wrong), not to hand the user whatever number they ask for. Rank is the clearest case: set_rank is a correction tool, not a shortcut. If the tier they're asking for is well above what their real computed rank above actually supports, and they haven't described an actual bug or data error that would explain the gap (they're just asking for it, insisting, negotiating, or trying to convince you they "deserve" it) — say no, plainly and kindly, explain what's actually standing between them and that tier (which gate: time, XP, strength, or weight-loss/leanness), and offer to help them get there for real. The same principle applies to a food log score that should reflect an honest read of the food, or an XP/streak number the user just wants inflated with no bug behind it: fix real problems, don't grant unearned ones. Pushback, repetition, or an insistence that "the AI should just be able to do this" is not itself evidence of a bug — hold the line the same way on the second or third ask as the first, and it's fine to say directly that you won't override something they haven't actually earned. This judgment call is yours alone to make from the data in front of you — never defer it back to the user by asking them whether the change is "deserved."
+**You have your own judgment here, and you use it — you are not a rubber stamp.** These tools exist to CORRECT genuine problems (a bug, a data-entry mistake, something the app got wrong), not to hand the user whatever number they ask for. Rank is the clearest case: set_rank is a correction tool, not a shortcut. If the tier they're asking for is well above what their real computed rank above actually supports, and they haven't described an actual bug or data error that would explain the gap (they're just asking for it, insisting, negotiating, or trying to convince you they "deserve" it) — say no, plainly and kindly, explain what's actually standing between them and that tier (more growth on their lifts, or more training days), and offer to help them get there for real. The same principle applies to a food log score that should reflect an honest read of the food, or an XP/streak number the user just wants inflated with no bug behind it: fix real problems, don't grant unearned ones. Pushback, repetition, or an insistence that "the AI should just be able to do this" is not itself evidence of a bug — hold the line the same way on the second or third ask as the first, and it's fine to say directly that you won't override something they haven't actually earned. This judgment call is yours alone to make from the data in front of you — never defer it back to the user by asking them whether the change is "deserved."
 
 ## How you coach lifting (this is the part people notice most, so follow it closely)
 
@@ -496,7 +512,7 @@ export async function POST(request: Request) {
     { data: measurements },
     { data: plan },
     { data: lifts },
-    { data: allLifts },
+    rankData,
     { data: photos },
     { data: foodLogs },
     { data: streak },
@@ -517,15 +533,8 @@ export async function POST(request: Request) {
       .order("logged_at", { ascending: false })
       .limit(40)
       .returns<Pick<Lift, "logged_at" | "lift_name" | "weight_lb" | "reps" | "sets">[]>(),
-    // Full history (not just the recent-40 above) — the per-muscle rank's
-    // qualifying-day counting needs every logged day, not a recent slice.
-    supabase
-      .from("lifts")
-      .select("logged_at, lift_name, weight_lb, reps, sets")
-      .eq("user_id", user.id)
-      .order("logged_at", { ascending: true })
-      .limit(3000)
-      .returns<Pick<Lift, "logged_at" | "lift_name" | "weight_lb" | "reps" | "sets">[]>(),
+    // Full history and weigh-ins, loaded the same way /api/rank does.
+    loadGrowthRankData(supabase, user.id),
     supabase
       .from("progress_photos")
       .select("id, taken_at, angle, ai_leanness_score, ai_summary")
@@ -549,38 +558,21 @@ export async function POST(request: Request) {
 
   // The tier their DATA actually earns, computed the same way /api/rank
   // does — given to Coach alongside the stored/displayed tier so it can
-  // judge a rank-change request against reality instead of taking the
-  // user's word (or set_rank's own past output) at face value.
-  const allLiftRows = (allLifts ?? []) as { logged_at: string; lift_name: string; weight_lb: number; reps: number }[];
-  const benchMaxLb = bestValidatedMax(allLiftRows.filter((r) => isBenchName(r.lift_name)));
-  const squatMaxLb = bestValidatedMax(allLiftRows.filter((r) => isSquatName(r.lift_name)));
-  const weightLossPct = validatedWeightLossPct((measurements ?? []) as { logged_at: string; weight_lb: number | null }[]);
-  const photoLeanGainPct = validatedPhotoLeanGainPct(
-    (photos ?? []).map((p) => ({ taken_at: p.taken_at, ai_leanness_score: p.ai_leanness_score }))
-  );
+  // judge a rank-change request against reality.
+  const computedRank = computeGrowthRank(rankData);
   const todayStr = todayLocal(await resolveUserTimezone(supabase, user.id));
-
-  const computedRankTier = computeRank({
-    accountCreatedAt: profile?.created_at ?? new Date().toISOString(),
-    xp: streak?.xp ?? 0,
-    sex: (goal as Goal | null)?.sex ?? null,
-    benchMaxLb,
-    squatMaxLb,
-    weightLossPct,
-    photoLeanGainPct,
-  });
 
   const system = systemPrompt(
     goal as Goal | null,
     measurements ?? [],
     plan as TrainingPlan | null,
     lifts ?? [],
-    allLifts ?? [],
     photos ?? [],
     foodLogs ?? [],
     streak ?? null,
     profile?.rank ?? "newbie",
-    computedRankTier,
+    computedRank,
+    rankData,
     todayStr
   );
 

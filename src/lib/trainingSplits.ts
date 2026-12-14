@@ -49,6 +49,7 @@ export type MuscleGroup =
   | "triceps"
   | "back"
   | "traps"
+  | "forearms"
   | "abs"
   | "glutes"
   | "quads"
@@ -295,7 +296,7 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
             lengthenedNote: "Let the arms open wide for a full stretch across the chest before squeezing back together.",
           }),
           ex("Rear delt fly", "isolation", 1, "15-20", ["shoulders"]),
-          ex("Hammer curl", "isolation", 1, "10-12", ["biceps"]),
+          ex("Hammer curl", "isolation", 1, "10-12", ["biceps", "forearms"]),
           ex("Overhead triceps extension", "isolation", 1, "10-12", ["triceps"], {
             lengthenedLoading: true,
             lengthenedNote: "The triceps' long head gets its biggest stretch overhead — this is one of the best exercises for that specific part of the muscle.",
@@ -306,7 +307,7 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
         key: "lower_b",
         label: "Lower B",
         exercises: [
-          ex("Conventional deadlift", "heavy_compound", 1, "4-6", ["hamstrings", "glutes", "back", "traps"], {
+          ex("Conventional deadlift", "heavy_compound", 1, "4-6", ["hamstrings", "glutes", "back", "traps", "forearms"], {
             failureRir: HIP_HINGE_RIR,
           }),
           ex("Front squat", "heavy_compound", 2, "6-8", ["quads", "glutes"], {
@@ -359,15 +360,15 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
         key: "pull",
         label: "Pull",
         exercises: [
-          ex("Deadlift", "heavy_compound", 1, "4-6", ["back", "hamstrings", "glutes", "traps"], {
+          ex("Deadlift", "heavy_compound", 1, "4-6", ["back", "hamstrings", "glutes", "traps", "forearms"], {
             failureRir: HIP_HINGE_RIR,
           }),
           ex("Pull-ups / weighted pull-ups", "heavy_compound", 2, "6-8", ["back", "biceps"]),
           ex("Barbell row", "moderate_compound", 1, "8-10", ["back", "biceps", "traps"]),
           ex("Face pulls", "isolation", 1, "15-20", ["shoulders", "traps"]),
           ex("Barbell curl", "isolation", 1, "10-12", ["biceps"]),
-          ex("Hammer curl", "isolation", 1, "10-12", ["biceps"]),
-          ex("Dumbbell shrug", "isolation", 1, "12-15", ["traps"]),
+          ex("Hammer curl", "isolation", 1, "10-12", ["biceps", "forearms"]),
+          ex("Dumbbell shrug", "isolation", 1, "12-15", ["traps", "forearms"]),
         ],
       },
       {
@@ -431,7 +432,7 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
         key: "back",
         label: "Back",
         exercises: [
-          ex("Deadlift", "heavy_compound", 2, "4-6", ["back", "hamstrings", "glutes", "traps"], {
+          ex("Deadlift", "heavy_compound", 2, "4-6", ["back", "hamstrings", "glutes", "traps", "forearms"], {
             failureRir: HIP_HINGE_RIR,
           }),
           ex("Pull-ups / lat pulldown", "heavy_compound", 3, "6-10", ["back", "biceps"]),
@@ -448,7 +449,7 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
           ex("Cable lateral raise", "isolation", 3, "12-15", ["shoulders"]),
           ex("Rear delt fly", "isolation", 2, "15-20", ["shoulders"]),
           ex("Arnold press", "moderate_compound", 2, "8-10", ["shoulders", "triceps"]),
-          ex("Dumbbell shrug", "isolation", 2, "12-15", ["traps"]),
+          ex("Dumbbell shrug", "isolation", 2, "12-15", ["traps", "forearms"]),
         ],
       },
       {
@@ -461,7 +462,7 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
             lengthenedLoading: true,
             lengthenedNote: "The triceps' long head gets its biggest stretch overhead.",
           }),
-          ex("Hammer curl", "isolation", 2, "10-12", ["biceps"]),
+          ex("Hammer curl", "isolation", 2, "10-12", ["biceps", "forearms"]),
           ex("Cable tricep pushdown", "isolation", 2, "12-15", ["triceps"]),
           ex("Incline dumbbell curl", "isolation", 2, "12-15", ["biceps"], {
             lengthenedLoading: true,
@@ -548,7 +549,7 @@ export const SPLITS: Record<SplitDefinition["key"], SplitDefinition> = {
           ex("Pull-ups / weighted pull-ups", "heavy_compound", 1, "6-10", ["back", "biceps"]),
           ex("Machine row", "moderate_compound", 1, "8-12", ["back", "biceps"], { failureRir: STABLE_MACHINE_RIR }),
           ex("Dumbbell lateral raise", "isolation", 1, "12-15", ["shoulders"]),
-          ex("Hammer curl", "isolation", 1, "10-12", ["biceps"]),
+          ex("Hammer curl", "isolation", 1, "10-12", ["biceps", "forearms"]),
           ex("Triceps pushdown", "isolation", 1, "12-15", ["triceps"]),
           ex("Leg extension", "isolation", 1, "12-15", ["quads"]),
           ex("Seated leg curl", "isolation", 1, "12-15", ["hamstrings"], {
@@ -611,7 +612,7 @@ const EXTRA_EXERCISES: SplitExercise[] = [
   ex("Machine chest press", "moderate_compound", 1, "8-12", ["chest", "triceps"], { failureRir: STABLE_MACHINE_RIR }),
   ex("Decline bench press", "heavy_compound", 2, "6-8", ["chest", "triceps"]),
   ex("Pec deck", "isolation", 1, "12-15", ["chest"]),
-  ex("T-bar row", "moderate_compound", 1, "8-10", ["back", "biceps"]),
+  ex("T-bar row", "moderate_compound", 1, "8-10", ["back", "biceps", "traps"]),
   ex("Chest-supported row", "moderate_compound", 1, "8-12", ["back", "biceps"]),
   ex("Single-arm dumbbell row", "moderate_compound", 1, "8-10 each side", ["back", "biceps"]),
   ex("Straight-arm pulldown", "isolation", 1, "12-15", ["back"]),
@@ -637,7 +638,7 @@ const EXTRA_EXERCISES: SplitExercise[] = [
   ex("Glute bridge", "isolation", 1, "12-15", ["glutes"]),
   ex("Cable pull-through", "isolation", 1, "12-15", ["glutes", "hamstrings"]),
   ex("Lying leg curl", "isolation", 1, "10-12", ["hamstrings"]),
-  ex("Sumo deadlift", "heavy_compound", 1, "4-6", ["hamstrings", "glutes", "back"], { failureRir: HIP_HINGE_RIR }),
+  ex("Sumo deadlift", "heavy_compound", 1, "4-6", ["hamstrings", "glutes", "back", "traps", "forearms"], { failureRir: HIP_HINGE_RIR }),
   ex("Calf press on leg press", "isolation", 1, "12-15", ["calves"], {
     lengthenedLoading: true,
     lengthenedNote: "Drop into a real stretch at the bottom of each rep.",
@@ -679,8 +680,8 @@ const EXTRA_EXERCISES: SplitExercise[] = [
   ex("Pendlay row", "moderate_compound", 2, "5-8", ["back", "biceps", "traps"]),
   ex("Machine row", "moderate_compound", 1, "8-12", ["back", "biceps"], { failureRir: STABLE_MACHINE_RIR }),
   ex("Inverted row", "moderate_compound", 1, "8-15", ["back", "biceps"]),
-  ex("Barbell shrug", "isolation", 1, "10-15", ["traps"]),
-  ex("Rack pull", "heavy_compound", 1, "4-6", ["back", "traps", "glutes"], { failureRir: HIP_HINGE_RIR }),
+  ex("Barbell shrug", "isolation", 1, "10-15", ["traps", "forearms"]),
+  ex("Rack pull", "heavy_compound", 1, "4-6", ["back", "traps", "glutes", "forearms"], { failureRir: HIP_HINGE_RIR }),
   ex("Back extension", "isolation", 1, "10-15", ["back", "glutes", "hamstrings"]),
   ex("Good morning", "moderate_compound", 1, "8-10", ["hamstrings", "back", "glutes"], { failureRir: HIP_HINGE_RIR }),
   // Shoulders
@@ -695,7 +696,17 @@ const EXTRA_EXERCISES: SplitExercise[] = [
   ex("Dumbbell curl", "isolation", 1, "10-12", ["biceps"]),
   ex("EZ-bar curl", "isolation", 1, "8-12", ["biceps"]),
   ex("Spider curl", "isolation", 1, "10-12", ["biceps"]),
-  ex("Reverse curl", "isolation", 1, "10-12", ["biceps"]),
+  ex("Reverse curl", "isolation", 1, "10-12", ["biceps", "forearms"]),
+  ex("Wrist curl", "isolation", 1, "12-20", ["forearms"], {
+    cue: "Forearms — rest your forearms on a bench, let the bar roll to your fingertips, then curl it back up with your wrists only.",
+  }),
+  ex("Reverse wrist curl", "isolation", 1, "12-20", ["forearms"], {
+    cue: "Forearms — palms down, lift the back of your hands toward you. Light weight; this is a small muscle.",
+  }),
+  ex("Farmer's carry", "moderate_compound", 1, "30-45s", ["forearms", "traps"], {
+    cue: "Grip and traps — heavy dumbbells at your sides, shoulders back, walk tall. Log the weight in one hand, and the seconds you walked as reps.",
+    equipment: "dumbbell",
+  }),
   ex("Rope triceps pushdown", "isolation", 1, "12-15", ["triceps"]),
   ex("Cable overhead triceps extension", "isolation", 1, "10-15", ["triceps"], {
     lengthenedLoading: true,
@@ -766,6 +777,7 @@ export const MUSCLE_LABELS: Record<MuscleGroup, string> = {
   triceps: "Triceps",
   back: "Back",
   traps: "Traps",
+  forearms: "Forearms",
   abs: "Abs",
   glutes: "Glutes",
   quads: "Quads",
@@ -780,6 +792,7 @@ export const MUSCLE_GROUPS: MuscleGroup[] = [
   "traps",
   "biceps",
   "triceps",
+  "forearms",
   "abs",
   "glutes",
   "quads",

@@ -89,7 +89,7 @@ export const LIFT_SUBSECTIONS: Record<MuscleCategory, LiftSubsection[]> = {
     {
       key: "traps",
       label: "Traps",
-      names: ["Dumbbell shrug", "Barbell shrug", "Face pulls", "Upright row", "Rack pull"],
+      names: ["Dumbbell shrug", "Barbell shrug", "Face pulls", "Upright row", "Rack pull", "Farmer's carry"],
     },
     {
       key: "lower",
@@ -171,6 +171,11 @@ export const LIFT_SUBSECTIONS: Record<MuscleCategory, LiftSubsection[]> = {
         "Dumbbell tricep kickback",
         "Diamond push-ups",
       ],
+    },
+    {
+      key: "forearms",
+      label: "Forearms & grip",
+      names: ["Wrist curl", "Reverse wrist curl", "Reverse curl", "Hammer curl", "Farmer's carry"],
     },
   ],
   legs: [
@@ -293,6 +298,7 @@ export function unlistedExercises(): SplitExercise[] {
 const MUSCLE_SUBSECTION_KEY: Partial<Record<MuscleGroup, string>> = {
   biceps: "biceps",
   triceps: "triceps",
+  forearms: "forearms",
   traps: "traps",
   quads: "quads",
   glutes: "glutes",

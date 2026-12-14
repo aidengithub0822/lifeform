@@ -11,6 +11,8 @@ import {
   type LiftHistoryEntry,
 } from "../src/lib/hypertrophyEngine";
 import { computeMuscleRank, type LiftForRank } from "../src/lib/muscleRank";
+import { computeGrowthRank, type GrowthLift } from "../src/lib/growthRank";
+import { buildTodaysWorkout } from "../src/lib/todaysWorkout";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail?: string) {
@@ -137,6 +139,92 @@ console.log("\n=== 5. Warm-up exclusion ===");
   ];
   const result = computeMuscleRank("chest", lifts, 180);
   check("Warm-up set (300lb) excluded — bestLift reports the real 185lb working set", result.bestLift?.weight_lb === 185, JSON.stringify(result.bestLift));
+}
+
+console.log("\n=== 6. Growth-based rank ===");
+{
+  // A lighter lifter who adds reps and weight week over week climbs out of
+  // Bronze without ever benching 185.
+  const weeks = 12;
+  const lifts: GrowthLift[] = [];
+  const day = (n: number) => new Date(Date.UTC(2026, 0, 5 + n)).toISOString().slice(0, 10);
+  for (let w = 0; w < weeks; w++) {
+    for (const [offset, name, base, step] of [
+      [0, "Barbell bench press", 95, 5],
+      [0, "Dumbbell lateral raise", 10, 0.5],
+      [2, "Back squat", 115, 5],
+      [2, "Lat pulldown", 80, 5],
+      [4, "Dumbbell curl", 15, 1],
+    ] as [number, string, number, number][]) {
+      lifts.push({ lift_name: name, weight_lb: base + Math.floor(w * step), reps: 8, sets: 3, logged_at: day(w * 7 + offset) });
+    }
+  }
+  const r = computeGrowthRank({ lifts, bodyweights: [], fallbackBodyweightLb: 150 });
+  check("Steady small improvements over 12 weeks rank above Bronze", r.tierIndex >= 3, `${r.tier} points=${r.points.toFixed(1)} days=${r.trainingDays}`);
+
+  // Same weights every week: no growth, so no climb past the first rungs.
+  const flat = lifts.map((l) => ({ ...l, weight_lb: lifts.find((x) => x.lift_name === l.lift_name)!.weight_lb }));
+  const rf = computeGrowthRank({ lifts: flat, bodyweights: [], fallbackBodyweightLb: 150 });
+  check("No growth means no rank-up past the starting tier", rf.tier === rf.startTier && rf.points === 0, `${rf.tier} start=${rf.startTier}`);
+
+  // A cut: same weights while body weight drops 20 lb still counts as growth, never a loss.
+  const cut = computeGrowthRank({
+    lifts: flat,
+    bodyweights: [
+      { logged_at: day(0), weight_lb: 200 },
+      { logged_at: day(weeks * 7), weight_lb: 180 },
+    ],
+    fallbackBodyweightLb: null,
+  });
+  check("Losing weight while holding strength is not punished", cut.points > rf.points, `cut=${cut.points.toFixed(1)} flat=${rf.points.toFixed(1)}`);
+
+  // A strong first week places an experienced lifter at Platinum straight away.
+  const strong: GrowthLift[] = [
+    { lift_name: "Barbell bench press", weight_lb: 245, reps: 5, logged_at: day(0) },
+    { lift_name: "Back squat", weight_lb: 315, reps: 5, logged_at: day(1) },
+    { lift_name: "Deadlift", weight_lb: 385, reps: 5, logged_at: day(2) },
+    { lift_name: "Dumbbell lateral raise", weight_lb: 25, reps: 12, logged_at: day(0) },
+  ];
+  const rs = computeGrowthRank({ lifts: strong, bodyweights: [], fallbackBodyweightLb: 180 });
+  check("Already-strong lifter starts at Platinum", rs.startTier === "platinum", rs.startTier);
+
+  // The same lifts at a much heavier body weight start lower.
+  const rh = computeGrowthRank({ lifts: strong, bodyweights: [], fallbackBodyweightLb: 290 });
+  check("Same lifts at a heavier body weight start at a lower tier", rh.tierIndex < rs.tierIndex, `${rh.startTier} vs ${rs.startTier}`);
+
+  // 135 on a lateral raise is implausible; a 10 lb lateral raise is a normal start, not an "elite" one.
+  const lat = computeGrowthRank({
+    lifts: [
+      { lift_name: "Dumbbell lateral raise", weight_lb: 10, reps: 12, logged_at: day(0) },
+      { lift_name: "Dumbbell lateral raise", weight_lb: 12, reps: 12, logged_at: day(7) },
+    ],
+    bodyweights: [],
+    fallbackBodyweightLb: 170,
+    muscle: "shoulders",
+  });
+  check("10 -> 12 lb lateral raise counts as shoulder growth", lat.points > 0 && lat.exercises[0].growth > 0.15, `growth=${lat.exercises[0].growth.toFixed(3)}`);
+}
+
+console.log("\n=== 7. Today's workout from history ===");
+{
+  const byName = new Map<string, SplitExercise>(ALL_EXERCISES.map((e) => [e.name, e]));
+  const lifts = [
+    { lift_name: "Barbell row", weight_lb: 135, reps: 8, sets: 3, logged_at: "2026-03-02" },
+    { lift_name: "Lat pulldown", weight_lb: 120, reps: 10, sets: 3, logged_at: "2026-03-02" },
+    { lift_name: "Dumbbell curl", weight_lb: 25, reps: 10, sets: 3, logged_at: "2026-03-02" },
+    { lift_name: "Back squat", weight_lb: 185, reps: 6, sets: 3, logged_at: "2026-03-04" },
+    { lift_name: "Lying leg curl", weight_lb: 70, reps: 12, sets: 3, logged_at: "2026-03-04" },
+    { lift_name: "Barbell row", weight_lb: 140, reps: 8, sets: 3, logged_at: "2026-03-06" },
+    { lift_name: "Lat pulldown", weight_lb: 125, reps: 10, sets: 3, logged_at: "2026-03-06" },
+    { lift_name: "Dumbbell curl", weight_lb: 25, reps: 12, sets: 3, logged_at: "2026-03-06" },
+    { lift_name: "Back squat", weight_lb: 190, reps: 6, sets: 3, logged_at: "2026-03-08" },
+    { lift_name: "Lying leg curl", weight_lb: 75, reps: 12, sets: 3, logged_at: "2026-03-08" },
+  ];
+  const w = buildTodaysWorkout({ plannedDay: null, lifts, exerciseByName: byName, today: "2026-03-10" });
+  const names = w.items.filter((i) => !i.recommended).map((i) => i.exercise.name);
+  check("Picks the back & biceps day that's next in the user's own rotation", names.includes("Barbell row") && names.includes("Dumbbell curl"), JSON.stringify(names));
+  check("Copies the latest weights from that day", w.items.find((i) => i.exercise.name === "Barbell row")?.last?.weight_lb === 140, JSON.stringify(w.items[0]?.last));
+  check("Adds at most one new lift the user hasn't done", w.items.filter((i) => i.recommended).length <= 1, JSON.stringify(w.items.filter((i) => i.recommended).map((i) => i.exercise.name)));
 }
 
 console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
