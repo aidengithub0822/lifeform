@@ -14,8 +14,17 @@ export interface MuscleStatsRow {
 // data the Fitness page already fetched (no extra round trip): total sets
 // logged across every tracked muscle, plus a per-muscle PR list sorted
 // strongest-tier-first so the best lifts surface at the top.
-export default function ExerciseStatsPanel({ rows, onClose }: { rows: MuscleStatsRow[]; onClose: () => void }) {
-  const totalSets = rows.reduce((sum, r) => sum + r.totalSetsLogged, 0);
+export default function ExerciseStatsPanel({
+  rows,
+  totalSetsLogged,
+  onClose,
+}: {
+  rows: MuscleStatsRow[];
+  /** Real total across all lifts. Summing the per-muscle counts double-counts lifts that train several muscles. */
+  totalSetsLogged?: number;
+  onClose: () => void;
+}) {
+  const totalSets = totalSetsLogged ?? rows.reduce((sum, r) => sum + r.totalSetsLogged, 0);
   const TIER_ORDER: RankTier[] = ["newbie", "bronze", "silver", "gold", "platinum", "diamond", "champion", "grand_champion", "titan"];
   const sorted = [...rows].sort((a, b) => TIER_ORDER.indexOf(b.tier) - TIER_ORDER.indexOf(a.tier));
 
